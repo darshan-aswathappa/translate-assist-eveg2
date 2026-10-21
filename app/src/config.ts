@@ -26,3 +26,7 @@ export const STORAGE_KEYS = {
   activeThreadId: "ta.active_thread",
   keyterms: "ta.keyterms",
 } as const;
+
+// Long-translation display (issue #5 follow-up): truncate for now, but this
+// branch experiments with a one-line-at-a-time scroll on the tap pad.
+export const SCROLL_LINE_DELAY_MS = 1_400;
