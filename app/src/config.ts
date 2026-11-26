@@ -26,3 +26,13 @@ export const STORAGE_KEYS = {
   activeThreadId: "ta.active_thread",
   keyterms: "ta.keyterms",
 } as const;
+
+// Supported target languages. Korean (issue #4) is commented out until
+// on-device rendering is verified against the monochrome display font.
+export const TARGET_LANGUAGES = [
+  "Spanish",
+  "French",
+  "German",
+  "Japanese",
+  // "Korean", // TODO(#4): enable after font metrics check on device
+] as const;
