@@ -27,3 +27,8 @@ export const STORAGE_KEYS = {
   keyterms: "ta.keyterms",
   onboarded: "ta.onboarded",
 } as const;
+
+// Live-mode polling (issue #8): back off to a slow poll when no speech has
+// been detected for a while, instead of hammering the audio pipeline.
+export const LIVE_IDLE_POLL_MS = 2_000;
+export const LIVE_ACTIVE_POLL_MS = 250;
