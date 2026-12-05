@@ -57,6 +57,13 @@ export function createKeyStore(bridge: KeyStorage) {
     async setKeyterms(terms: readonly string[]): Promise<void> {
       await bridge.setLocalStorage(STORAGE_KEYS.keyterms, parseKeyterms(terms.join("\n")).join("\n"));
     },
+    /** Whether the first-run onboarding has already been shown on this phone. */
+    async getOnboarded(): Promise<boolean> {
+      return (await bridge.getLocalStorage(STORAGE_KEYS.onboarded)) === "1";
+    },
+    async setOnboarded(): Promise<void> {
+      await bridge.setLocalStorage(STORAGE_KEYS.onboarded, "1");
+    },
   };
 }
 

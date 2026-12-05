@@ -56,6 +56,7 @@ import { clampIndex, hudText, paneCount } from "./glasses/layout";
 import { actionForEvent } from "./glasses/input";
 import { createPage, initRender, updateHud } from "./glasses/render";
 import { createKeyStore, type UserKeys } from "./phone/keys";
+import { mountOnboarding } from "./phone/onboarding";
 import { mountPhoneUi, type PhoneUi } from "./phone/ui";
 import { runDevFixtures } from "./devFixtures";
 
@@ -134,6 +135,8 @@ function showResult(): void {
       translation: shownTranslation,
       suggestions: shownSuggestions,
       index: shownIndex,
+      // In hold the mic is off — surface that on the HUD, not just the phone.
+      banner: phase === "hold" ? "⏸ PAUSED · TAP TO RESUME" : undefined,
     }),
   );
 }
@@ -504,11 +507,24 @@ if (DEV_MODE) {
     ui,
   });
 } else {
-  [keys, keyterms] = await Promise.all([keyStore.getKeys(), keyStore.getKeyterms()]);
+  let onboarded: boolean;
+  [keys, keyterms, onboarded] = await Promise.all([
+    keyStore.getKeys(),
+    keyStore.getKeyterms(),
+    keyStore.getOnboarded(),
+  ]);
   if (keys.deepgramKey && keys.anthropicKey) {
     void startPipeline();
   } else {
     showStatus("SET API KEYS ON PHONE");
     ui.showTab("settings");
+  }
+  // First launch: walk through keys + glasses gestures before anything else.
+  // The tab shell is already mounted underneath, so dismissing the overlay
+  // lands on Settings (keys missing) or Live (keys already saved).
+  if (!onboarded) {
+    mountOnboarding(document.body, {
+      onDone: () => void keyStore.setOnboarded(),
+    });
   }
 }

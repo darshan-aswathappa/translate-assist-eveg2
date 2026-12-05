@@ -200,6 +200,33 @@ body {
 .eh-turn-sug .mark { color: var(--icon-secondary); margin-right: 4px; }
 .eh-turn-sug div { margin-top: 2px; }
 
+/* ---- first-run onboarding overlay ---- */
+.eh-onboard {
+  position: fixed; inset: 0; z-index: 10; background: var(--surface-canvas);
+  display: flex; flex-direction: column;
+  padding: var(--space-8) var(--space-6) calc(var(--space-6) + env(safe-area-inset-bottom));
+}
+.eh-onboard-body {
+  flex: 1; display: flex; flex-direction: column; justify-content: center;
+  align-items: center; text-align: center; gap: var(--space-4);
+}
+.eh-onboard-icon {
+  width: 72px; height: 72px; border-radius: 50%; background: var(--surface-card);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--icon-primary); box-shadow: var(--shadow-soft);
+}
+.eh-onboard-title { font: var(--text-card-title-lg); color: var(--text-primary); }
+.eh-onboard-text { font: var(--text-body); color: var(--text-secondary); max-width: 300px; }
+.eh-onboard-text b { color: var(--text-primary); font-weight: 600; }
+.eh-gestures { display: flex; flex-direction: column; gap: var(--space-4); text-align: left; max-width: 320px; }
+.eh-gesture { display: flex; gap: var(--space-3); align-items: baseline; font: var(--text-caption); color: var(--text-secondary); }
+.eh-gesture .eh-badge { flex-shrink: 0; min-width: 52px; text-align: center; }
+.eh-onboard-dots { display: flex; justify-content: center; gap: 8px; margin: var(--space-5) 0; }
+.eh-onboard-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--gray-300); transition: background .12s; }
+.eh-onboard-dots span.active { background: var(--gray-900); }
+.eh-onboard-actions { display: flex; gap: var(--space-3); }
+.eh-onboard-actions .eh-btn { flex: 1; }
+
 .eh-row-back { display: flex; align-items: center; gap: 6px; padding: 6px 0 var(--space-3); }
 .eh-row-back button { background: none; border: none; color: var(--text-primary); cursor: pointer; display: flex; }
 

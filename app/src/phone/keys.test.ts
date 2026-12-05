@@ -43,6 +43,13 @@ describe("createKeyStore", () => {
     const store = createKeyStore(fakeBridge());
     expect(await store.getKeyterms()).toEqual([]);
   });
+
+  it("onboarded defaults to false and sticks once set", async () => {
+    const store = createKeyStore(fakeBridge());
+    expect(await store.getOnboarded()).toBe(false);
+    await store.setOnboarded();
+    expect(await store.getOnboarded()).toBe(true);
+  });
 });
 
 describe("parseKeyterms", () => {

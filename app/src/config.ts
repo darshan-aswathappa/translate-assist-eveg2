@@ -25,4 +25,5 @@ export const STORAGE_KEYS = {
   anthropicKey: "ta.anthropic_key",
   activeThreadId: "ta.active_thread",
   keyterms: "ta.keyterms",
+  onboarded: "ta.onboarded",
 } as const;
