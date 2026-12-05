@@ -8,9 +8,13 @@
 // in phone chrome. One semantic addition over the kit — `--signal-red` — covers
 // form-error feedback, which the kit's monochrome palette omits.
 
+// Single string export keeps the whole design system in one injectable blob —
+// the WebView gets one <style> tag and that's it. No bundler CSS pipeline.
 export const CSS = `
 :root {
   /* ---- base palette ---- */
+  /* Grays are lifted straight from the Even Hub kit so we don't drift.
+     Warm-neutral rather than pure cool grays — feels closer to Even's app. */
   --gray-0: #FFFFFF;
   --gray-50: #F4F4F4;
   --gray-100: #EEEEEE;
@@ -22,18 +26,26 @@ export const CSS = `
   --gray-700: #4A4A4A;
   --gray-900: #1A1A1A;
 
+  /* Yellow is the *only* accent in the whole kit. Pale on purpose — dark ink
+     text still sits on top of it at AA contrast, so no per-state text colors. */
   --yellow-accent: #FAFB9E;
   --yellow-accent-strong: #F5F281;
   --signal-green: #39FF6A;   /* glasses display preview only */
   --signal-red: #D93B3B;     /* semantic: form errors / destructive only */
 
   /* ---- semantic aliases ---- */
+  /* Everything downstream references aliases, not raw grays — retheming (or
+     matching a future Even Hub update) is a one-place change. */
   --surface-canvas: var(--gray-100);
   --surface-card: var(--gray-0);
   --surface-card-pressed: var(--gray-150);
   --surface-selected: var(--yellow-accent);
+  /* Ink gradient is fake "hardware" — dark panel that reads like the glasses
+     optics housing. Only place a gradient is allowed in this design. */
   --surface-ink-gradient: linear-gradient(160deg, #3d3d3d, #1A1A1A);
 
+  /* Borders at 6-12% black: visible enough to separate cards on the light
+     canvas without adding a second visual "layer" everywhere. */
   --border-hairline: rgba(0, 0, 0, 0.06);
   --border-hairline-strong: rgba(0, 0, 0, 0.12);
   --border-input: rgba(0, 0, 0, 0.10);
@@ -48,6 +60,9 @@ export const CSS = `
   --icon-secondary: var(--gray-500);
 
   /* ---- type ---- */
+  /* Mono is reserved for "data" (badges, HUD preview) so it reads as machine
+     output vs. Inter's human copy. Keeps the phone side distinct from the
+     green-mono display language it's previewing. */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
 
@@ -62,17 +77,22 @@ export const CSS = `
   --text-hud: 400 15px/1.5 var(--font-mono);
 
   /* ---- spacing & radius ---- */
+  /* 4px base scale — nothing exotic. Radii are on the larger side (14-24px)
+     because that's what the Even Hub kit uses; pill for tabs/buttons only. */
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
   --space-5: 20px; --space-6: 24px; --space-7: 32px; --space-8: 40px;
   --screen-gutter: 16px; --card-gap: 12px;
 
   --radius-sm: 14px; --radius-md: 20px; --radius-lg: 24px; --radius-pill: 999px;
 
+  /* The only shadow in the app. Even's kit separates surfaces with contrast,
+     not elevation — keep it nearly invisible or it stops looking Even. */
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+/* Reset font smoothing — hairline borders look fuzzy on iOS WebViews without it. */
 body {
   background: var(--surface-canvas);
   color: var(--text-primary);
@@ -82,6 +102,8 @@ body {
 
 /* ---- shell ---- */
 .eh-shell { display: flex; flex-direction: column; min-height: 100vh; }
+/* Header: brand glyph pinned left, title centered. Absolute positioning on the
+   brand keeps the title truly centered even though both sides exist. */
 .eh-header {
   position: relative; display: flex; align-items: center;
   padding: 14px var(--screen-gutter) 10px;
@@ -91,12 +113,17 @@ body {
 .eh-header-spacer { width: 24px; }
 
 .eh-content {
+  /* Bottom padding folds in the iPhone home-indicator inset so the last card
+     never hides behind it. Top gets almost nothing — tabs handle that. */
   flex: 1; overflow-y: auto; padding: 4px var(--screen-gutter) calc(var(--space-7) + env(safe-area-inset-bottom));
 }
 .eh-view { display: none; }
 .eh-view.active { display: block; }
 
 /* ---- top SegmentedTabs (replaces bottom nav) ---- */
+/* Sticky + canvas background so content scrolls under the bar cleanly. Bar
+   scrolls horizontally if tabs ever overflow (smaller phones), scrollbar
+   hidden because a scrollbar there looks broken. */
 .eh-tabs {
   position: sticky; top: 0; z-index: 1; display: flex; gap: var(--space-2);
   padding: var(--space-2) var(--screen-gutter) var(--space-4);
@@ -114,6 +141,8 @@ body {
 .eh-tab.active { background: var(--surface-selected); color: var(--text-on-accent); }
 
 /* ---- cards / rows / tiles ---- */
+/* flush = no padding, for cards whose children (rows) carry their own padding
+   and need edge-to-edge dividers. ink = dark variant, used by the HUD only. */
 .eh-card {
   background: var(--surface-card); border-radius: var(--radius-md);
   padding: var(--space-5); box-shadow: var(--shadow-soft); margin-bottom: var(--card-gap);
@@ -128,6 +157,8 @@ body {
 .eh-row.clickable { cursor: pointer; }
 .eh-row.div { border-bottom: 1px solid var(--border-hairline); }
 .eh-row:last-child { border-bottom: none; }
+/* min-width:0 on the main column is the classic flexbox trick to let the
+   title's ellipsis actually work inside a flex row. */
 .eh-row-icon { width: 28px; height: 28px; flex-shrink: 0; color: var(--icon-primary); display: flex; }
 .eh-row-main { flex: 1; min-width: 0; }
 .eh-row-title { font: var(--text-card-title); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -137,6 +168,8 @@ body {
 .eh-section-label { font: var(--text-section-label); color: var(--text-primary); margin: var(--space-5) var(--space-1) var(--space-2); }
 
 /* ---- pills / badges / buttons ---- */
+/* Pills double as segmented controls — the "active" state is the same yellow
+   selection treatment the tabs use, so it all reads as one system. */
 .eh-pill {
   font: var(--text-tab); color: var(--text-primary); background: var(--surface-card);
   border: none; border-radius: var(--radius-pill); padding: 10px 18px; cursor: pointer;
@@ -155,6 +188,8 @@ body {
 .eh-btn.small { padding: 8px 16px; }
 .eh-btn:disabled { opacity: .5; cursor: default; }
 .eh-btn.icon { width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; }
+/* Danger is text-color-only on a transparent-ish surface — red buttons would
+   be way louder than anything else in this palette. */
 .eh-btn.danger { color: var(--signal-red); }
 
 /* ---- form ---- */
@@ -168,6 +203,7 @@ body {
 .eh-input::placeholder { color: var(--text-tertiary); }
 .eh-input:focus { outline: none; border-color: var(--gray-900); background: var(--surface-card); }
 .eh-hint { font: var(--text-caption); color: var(--text-tertiary); margin-top: 6px; }
+/* min-height reserves space so the card doesn't jump when feedback appears */
 .eh-msg { font: var(--text-caption); color: var(--text-secondary); margin-top: var(--space-3); min-height: 1.2em; }
 .eh-msg.ok { color: var(--text-primary); }
 .eh-msg.err { color: var(--signal-red); }
@@ -175,6 +211,10 @@ body {
 .eh-empty { font: var(--text-caption); color: var(--text-tertiary); text-align: center; padding: var(--space-7) 0; }
 
 /* ---- glasses-display preview (green-on-dark, mirrors the G2) ---- */
+/* This block is a *simulation* of the G1/G2 optics: green mono on dark.
+     #39FF6A is roughly the phosphor color the display actually emits, so the
+     preview is honest about contrast/legibility, not just decoration.
+     TODO: pull exact panel green from Even's spec if they publish one. */
 .eh-hud {
   position: relative; background: var(--surface-ink-gradient); color: var(--signal-green);
   border-radius: var(--radius-lg); padding: var(--space-5); margin-bottom: var(--card-gap);
@@ -183,10 +223,14 @@ body {
 .eh-hud-notch { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; }
 .eh-hud-notch span:nth-child(1) { width: 30px; height: 3px; background: var(--signal-green); border-radius: 2px; }
 .eh-hud-notch span:nth-child(2) { width: 8px; height: 3px; background: rgba(255,255,255,0.3); border-radius: 2px; }
+/* The glow on the live dot is a rare exception to "no glows" — it mimics
+   the bloom you actually see on the glasses display. Phone chrome stays flat. */
 .eh-hud-status { display: flex; align-items: center; gap: 8px; font: var(--text-hud); margin-top: 22px; }
 .eh-hud-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--signal-green); box-shadow: 0 0 8px var(--signal-green); }
 .eh-hud-dot.idle { box-shadow: none; opacity: .45; }
 .eh-hud-caption { font: 400 15px/1.4 var(--font-mono); color: var(--signal-green); opacity: .75; font-style: italic; margin: 12px 0 6px; word-break: break-word; }
+/* word-break on translation text: Japanese has no spaces, so without it a
+   long unbroken string would overflow the HUD card. */
 .eh-hud-translation { font: 600 17px/1.4 var(--font-mono); color: var(--signal-green); margin: 12px 0 6px; }
 .eh-hud-sug { font: var(--text-hud); color: var(--signal-green); opacity: .8; }
 .eh-hud-error { font: var(--text-hud); color: var(--signal-red); margin-top: 10px; word-break: break-word; }
@@ -194,6 +238,8 @@ body {
 .eh-hud-empty { font: var(--text-hud); color: rgba(57,255,106,0.5); margin-top: 22px; }
 
 /* ---- turn cards (live + transcript) ---- */
+/* One exchange = original (small, muted) above translation (big, primary).
+   Original is deliberately secondary — the user already heard it live. */
 .eh-turn-orig { font: var(--text-caption); color: var(--text-secondary); }
 .eh-turn-trans { font: var(--text-card-title); color: var(--text-primary); margin: 4px 0 6px; }
 .eh-turn-sug { font: var(--text-caption); color: var(--text-primary); }
@@ -201,6 +247,9 @@ body {
 .eh-turn-sug div { margin-top: 2px; }
 
 /* ---- first-run onboarding overlay ---- */
+/* Full-screen fixed overlay instead of a modal — on first run there's nothing
+   underneath worth seeing, and a modal would imply you can dismiss to
+   something. Safe-area insets on both ends for notched phones. */
 .eh-onboard {
   position: fixed; inset: 0; z-index: 10; background: var(--surface-canvas);
   display: flex; flex-direction: column;
@@ -231,6 +280,9 @@ body {
 .eh-row-back button { background: none; border: none; color: var(--text-primary); cursor: pointer; display: flex; }
 
 /* thin, unobtrusive scrollbar */
+/* 6px thumb — default WebKit scrollbars are chunky and clash with the
+   hairline aesthetic. This is the WebKit-only bit; scrollbar-width for
+   Firefox on .eh-tabs above. */
 .eh-content::-webkit-scrollbar { width: 6px; }
 .eh-content::-webkit-scrollbar-thumb { background: var(--gray-300); border-radius: 3px; }
 `;

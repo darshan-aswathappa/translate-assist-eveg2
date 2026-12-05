@@ -18,6 +18,9 @@ export interface LiveView {
   reset(): void;
 }
 
+/** Mount the live view into `root` and return the imperative handle the
+ * controller drives it through. Pure DOM, no state of its own — the
+ * controller owns the pipeline state, this just reflects it. */
 export function mountLive(root: HTMLElement): LiveView {
   root.innerHTML = `
     <div class="eh-hud">
@@ -37,6 +40,7 @@ export function mountLive(root: HTMLElement): LiveView {
     <div data-turns></div>`;
 
   const status = root.querySelector("[data-status]") as HTMLElement;
+  // grab all the data-* hooks once — no re-querying on every update
   const dot = root.querySelector("[data-dot]") as HTMLElement;
   const lang = root.querySelector("[data-lang]") as HTMLElement;
   const empty = root.querySelector("[data-empty]") as HTMLElement;
@@ -46,19 +50,24 @@ export function mountLive(root: HTMLElement): LiveView {
   const errorLine = root.querySelector("[data-error]") as HTMLElement;
   const turns = root.querySelector("[data-turns]") as HTMLElement;
 
+  // statuses that mean the pipeline is actually working, not idle.
+  // drives the little dot next to the status text.
   const ACTIVE = new Set(["LISTENING", "TRANSCRIBING", "TRANSLATING", "THINKING"]);
 
   function setHud(statusText: string): void {
     status.textContent = statusText;
+    // dot loses its "idle" style whenever we're mid-pipeline
     dot.classList.toggle("idle", !ACTIVE.has(statusText));
   }
 
   return {
+    /** Update the one-word pipeline status in the HUD hero. */
     setStatus(text) {
       setHud(text);
     },
     setCaption(text) {
       if (text) {
+        // as soon as there's a caption the "tap when done" hint is noise
         empty.style.display = "none";
         caption.textContent = `» ${text}`;
         caption.style.display = "";
@@ -68,6 +77,7 @@ export function mountLive(root: HTMLElement): LiveView {
       }
     },
     setError(detail) {
+      // only one error at a time — the newest just replaces the old one
       if (detail) {
         errorLine.textContent = `⚠ ${detail}`;
         errorLine.style.display = "";
@@ -77,6 +87,7 @@ export function mountLive(root: HTMLElement): LiveView {
       }
     },
     setLanguage(code) {
+      // TODO: show the human language name, not just the ISO code
       if (code) {
         lang.textContent = code.toUpperCase();
         lang.style.display = "";
@@ -85,11 +96,13 @@ export function mountLive(root: HTMLElement): LiveView {
       }
     },
     addTurn(turn) {
+      // once the first turn lands, the empty hint is gone for good
       empty.style.display = "none";
 
       // The HUD hero shows the latest turn verbatim — what the glasses display.
       translation.textContent = `"${turn.translation}"`;
       translation.style.display = "";
+      // first suggestion doubles as a quick "reply with this" prompt
       const first = turn.suggestions[0];
       if (first) {
         suggestion.textContent = `↩ ${first.native}${first.gloss ? ` — ${first.gloss}` : ""}`;
@@ -98,6 +111,8 @@ export function mountLive(root: HTMLElement): LiveView {
         suggestion.style.display = "none";
       }
 
+      // build the card with createElement + textContent — turn content comes
+      // straight from the LLM, so no innerHTML for any of it
       const el = document.createElement("div");
       el.className = "eh-card";
       const orig = document.createElement("div");
@@ -112,22 +127,23 @@ export function mountLive(root: HTMLElement): LiveView {
         const line = document.createElement("div");
         const mark = document.createElement("span");
         mark.className = "mark";
-        mark.textContent = "↩";
+        mark.textContent = "↩"; // ↩ marks a suggested reply
         const text = document.createElement("span");
         text.textContent = `${s.native}${s.gloss ? ` — ${s.gloss}` : ""}`;
         line.append(mark, text);
         sug.appendChild(line);
       }
       el.append(orig, trans, sug);
-      turns.prepend(el);
+      turns.prepend(el); // newest on top, like a chat log in reverse
     },
+    /** Wipe everything back to the fresh-session look. */
     reset() {
       turns.innerHTML = "";
       caption.style.display = "none";
       translation.style.display = "none";
       suggestion.style.display = "none";
       errorLine.style.display = "none";
-      empty.style.display = "";
+      empty.style.display = ""; // bring the hint back
     },
   };
 }

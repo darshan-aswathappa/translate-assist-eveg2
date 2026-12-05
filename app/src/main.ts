@@ -20,6 +20,8 @@
 // turn / resumes listening, double-tap exits.
 // The phone shows Live/Sessions/Settings.
 
+// The bridge is the glasses' message bus — no bridge, no app. We wait for it
+// before touching anything else because every render/input call needs it.
 import { waitForEvenAppBridge } from "@evenrealities/even_hub_sdk";
 import {
   DEV_MODE,
@@ -66,20 +68,30 @@ const TURN_FINALIZE_GRACE_MS = 800;
 // Streaming failures before giving up and switching to the batch path.
 const MAX_WS_FAILURES = 3;
 
+// Top-level await is fine here (this is an ES module entry, not a library).
+// On a desktop browser with no glasses attached this resolves to a stub and
+// dev fixtures take over — handy for tweaking layout without wearing the G1.
 const bridge = await waitForEvenAppBridge();
 initRender(bridge);
 
+// One client for both edge functions. Retries=2 saved my bacon on flaky
+// cafe wifi — Deepgram especially hates half-second dropouts.
 const api = createApiClient({
   baseUrl: FUNCTIONS_BASE,
   timeoutMs: RESPOND_TIMEOUT_MS,
   transcribeTimeoutMs: TRANSCRIBE_TIMEOUT_MS,
   retries: 2,
 });
+// User keys + settings live in the glasses' localStorage (survives app restarts).
 const keyStore = createKeyStore(bridge);
 
 // ─── State ───────────────────────────────────────────────────────────────────
 
+// ── all the mutable app state lives in this section ──
+// Yes it's a pile of module-level lets. For an app this size I'd rather have
+// this than a state machine library; every variable is documented below.
 let conversation: Conversation = initialConversation();
+// Empty until the user saves keys on the phone or we load them at boot.
 let keys: UserKeys = { deepgramKey: "", anthropicKey: "" };
 // Domain terms (names, places, jargon) from Settings; biases both transcription
 // paths. Applied at connect time, so an in-session edit takes effect on the next
@@ -90,6 +102,8 @@ let keyterms: string[] = [];
 // tap → listening.
 let phase: "listening" | "translating" | "hold" = "listening";
 let pipelineStarted = false;
+// Starts optimistic: try live streaming, demote to batch only if the WS keeps
+// dying on us. Users never see this var, they just notice captions lag more.
 let mode: "streaming" | "batch" = "streaming";
 
 // Current HUD result (last turn + which pane is showing).
@@ -97,11 +111,13 @@ let shownTranslation = "";
 let shownSuggestions: readonly Suggestion[] = [];
 let shownIndex = 0;
 
+// Audio + ASR handles. All nullable because they're created lazily once the
+// pipeline starts (and torn down on exit).
 let capture: AudioCapture | null = null;
-let segmenter: UtteranceSegmenter | null = null;
-let gate: SpeechGate | null = null;
-let live: DeepgramLive | null = null;
-let wsFailures = 0;
+let segmenter: UtteranceSegmenter | null = null; // batch mode only
+let gate: SpeechGate | null = null;               // streaming mode only
+let live: DeepgramLive | null = null;             // the Deepgram WS
+let wsFailures = 0; // consecutive drops; resets on any successful segment
 
 // Batch mode: utterances are transcribed strictly in order.
 let transcribing: Promise<void> = Promise.resolve();
@@ -113,20 +129,30 @@ let translating: Promise<void> = Promise.resolve();
 let turnSeq = 0;
 
 // Everything transcribed since the last end-turn tap; flushed as one turn.
+// The heart of the "turn" concept: everything between two taps.
 const turnBuffer = createTurnBuffer();
 
 // ─── Rendering ───────────────────────────────────────────────────────────────
 
+/**
+ * Shorthand for the HUD status line (one short word, G1 display only has 4
+ * lines — keep it short). Also mirrors to the phone's Live tab.
+ */
 function showStatus(label: string): void {
   updateHud(hudText({ kind: "status", label }));
   ui.live.setStatus(label);
 }
 
+/**
+ * Live caption while the partner is still talking. Interims come in fast;
+ * the render layer throttles, don't worry about it here.
+ */
 function showCaption(text: string): void {
   updateHud(hudText({ kind: "caption", text }));
   ui.live.setCaption(text);
 }
 
+/** Re-render the current turn result (translation page + suggestion pages). */
 function showResult(): void {
   ui.live.setCaption(null);
   updateHud(
@@ -143,9 +169,12 @@ function showResult(): void {
 
 // ─── Phone UI ────────────────────────────────────────────────────────────────
 
+// Phone-side UI. The mount happens once; we keep the handle around to poke
+// at the Live tab from the pipeline callbacks below.
 const ui: PhoneUi = mountPhoneUi(document.getElementById("app") as HTMLElement, {
   keyStore,
   api,
+  // NOTE: getters not values — the UI always reads the *current* thread id.
   getActiveThreadId: () => conversation.threadId,
   onKeysSaved: (saved) => {
     keys = saved;
@@ -175,6 +204,10 @@ const ui: PhoneUi = mountPhoneUi(document.getElementById("app") as HTMLElement, 
 
 // The glasses HUD only fits a short label; the detailed cause goes to the phone
 // Live view (console.error is invisible on-device).
+/**
+ * Turn whatever JS threw into something a human can read. Console.error is
+ * useless on the glasses (nobody sees it), so the string goes to the phone.
+ */
 function describeError(err: unknown): string {
   if (err instanceof ApiError) return `${err.status} · ${err.message}`;
   if (err instanceof DOMException && err.name === "AbortError") return "Request timed out";
@@ -182,6 +215,11 @@ function describeError(err: unknown): string {
   return String(err);
 }
 
+/**
+ * Non-fatal pipeline error: keep listening! Losing one segment is bad,
+ * killing the whole mic over a hiccup is worse. 401 gets its own hint
+ * because expired/mistyped keys are the #1 support email.
+ */
 function showPipelineError(err: unknown, label = "ERROR — STILL LISTENING"): void {
   console.error("pipeline error:", err);
   if (err instanceof ApiError && err.status === 401) label = "CHECK API KEYS ON PHONE";
@@ -191,6 +229,11 @@ function showPipelineError(err: unknown, label = "ERROR — STILL LISTENING"): v
 
 // ─── Turn control ────────────────────────────────────────────────────────────
 
+/**
+ * Feed one finalized Deepgram segment into the turn buffer.
+ * This is the single funnel both transcription paths go through — keeps the
+ * language-lock and turn logic in one place.
+ */
 function handleSegment(seg: LiveSegment): void {
   if (!conversation.threadId) return;
 
@@ -216,6 +259,10 @@ function handleSegment(seg: LiveSegment): void {
 // Tap while listening: the capture callback stops feeding the mic (it checks
 // the phase), the in-flight tail is pulled out of the transcriber, then the
 // whole buffer is translated as one turn.
+/**
+ * The tap handler while listening. Doesn't translate inline — it flips the
+ * phase first so any audio still arriving gets dropped, then hands off.
+ */
 function endTurn(): void {
   phase = "translating";
   showStatus("TRANSLATING");
@@ -230,6 +277,8 @@ function endTurn(): void {
   }
 }
 
+/** Called after the finalize grace period (streaming) or once the batch
+ * queue drains. Either sends the turn or quietly goes back to listening. */
 function finishTurn(): void {
   if (phase !== "translating") return; // session reset while waiting
   if (turnBuffer.isEmpty()) {
@@ -240,6 +289,10 @@ function finishTurn(): void {
   translating = translating.then(() => translateSegment(seg));
 }
 
+/**
+ * Mic back on. The previous translation stays on the HUD — people often
+ * want to keep reading it while the next sentence comes in.
+ */
 function resumeListening(): void {
   phase = "listening";
   if (shownTranslation) {
@@ -252,6 +305,10 @@ function resumeListening(): void {
   }
 }
 
+/**
+ * Send one turn to `respond` (Claude translation) and park the result on the
+ * HUD. Runs on the translating queue so segments can't interleave.
+ */
 async function translateSegment(seg: LiveSegment): Promise<void> {
   if (!conversation.threadId) return;
   const seq = ++turnSeq;
@@ -275,6 +332,8 @@ async function translateSegment(seg: LiveSegment): Promise<void> {
       suggestions: [],
     });
     turnBuffer.clear();
+    // seq guard: if a newer turn started while Claude was thinking, this
+    // response is stale — record it for context but don't touch the HUD.
     if (seq === turnSeq) {
       shownTranslation = r.translation_en;
       shownSuggestions = [];
@@ -295,6 +354,11 @@ async function translateSegment(seg: LiveSegment): Promise<void> {
 
 // Suggestions are fetched after the translation is already on the HUD, and
 // never block the next segment's translation.
+/**
+ * Second `respond` call (mode: "suggest") fired after the translation is
+ * already displayed. Deliberately fire-and-forget — suggestions are a nice-
+ * to-have and must never delay the next turn.
+ */
 async function fetchSuggestions(
   seq: number,
   original: string,
@@ -328,6 +392,10 @@ async function fetchSuggestions(
 
 // ─── Batch (fallback) transcription path ─────────────────────────────────────
 
+/**
+ * Batch path: one utterance of PCM → WAV → Deepgram pre-recorded REST.
+ * Called strictly serially off the transcribing queue.
+ */
 async function transcribeUtterance(pcm: Uint8Array): Promise<void> {
   if (!conversation.threadId) return;
   try {
@@ -350,10 +418,16 @@ async function transcribeUtterance(pcm: Uint8Array): Promise<void> {
   }
 }
 
+/** Queue an utterance behind any in-flight transcription (order matters —
+ * jumbled segments make the turn buffer read like a ransom note). */
 function onUtterance(pcm: Uint8Array): void {
   transcribing = transcribing.then(() => transcribeUtterance(pcm));
 }
 
+/**
+ * Demote from streaming to batch. One-way door: once we're in batch we stay
+ * there for the session (retrying a flaky WS every utterance felt worse).
+ */
 function switchToBatch(): void {
   if (mode === "batch") return;
   console.warn("streaming unavailable — falling back to batch transcription");
@@ -367,6 +441,11 @@ function switchToBatch(): void {
 
 // ─── Streaming transcription path ────────────────────────────────────────────
 
+/**
+ * Open the Deepgram live WS + spin up the speech gate on top of it.
+ * The gate is what stops us from paying for silence — audio only goes over
+ * the wire while someone is actually talking.
+ */
 async function startStreaming(): Promise<void> {
   const connection = await connectDeepgramLive({
     apiKey: keys.deepgramKey,
@@ -399,6 +478,10 @@ async function startStreaming(): Promise<void> {
   }
 }
 
+/**
+ * WS dropped (server timeout, elevator, bad wifi). Backoff grows with each
+ * failure — 1s, 2s, 3s — and after MAX_WS_FAILURES we bail to batch mode.
+ */
 function handleStreamingDrop(): void {
   if (teardownDone || !pipelineStarted || mode !== "streaming") return;
   wsFailures++;
@@ -414,6 +497,11 @@ function handleStreamingDrop(): void {
 
 // ─── Pipeline ────────────────────────────────────────────────────────────────
 
+/**
+ * Boot the whole thing: thread → transcription path → mic capture.
+ * Idempotent-ish via pipelineStarted so a double onKeysSaved can't start two
+ * mics (that was a fun bug — audio frames doubled up and everything echoed).
+ */
 async function startPipeline(): Promise<void> {
   if (pipelineStarted) return;
   pipelineStarted = true;
@@ -430,6 +518,8 @@ async function startPipeline(): Promise<void> {
       mode = "batch";
       segmenter = createUtteranceSegmenter({ onUtterance });
     }
+// The capture callback is phase-aware: no point feeding the transcriber
+// while we're translating or holding.
     capture = await startCapture(bridge, (frame) => {
       if (phase !== "listening") return;
       if (mode === "streaming") gate?.push(frame);
@@ -445,6 +535,10 @@ async function startPipeline(): Promise<void> {
 
 // ─── Glasses input ───────────────────────────────────────────────────────────
 
+/**
+ * Stop mic + close WS. Guarded by teardownDone because the SDK can deliver
+ * both a normal and an abnormal exit event for the same gesture.
+ */
 let teardownDone = false;
 function teardown(): void {
   if (teardownDone) return;
@@ -454,6 +548,7 @@ function teardown(): void {
   live = null;
 }
 
+// The one event subscription to rule them all: audio frames, taps, swipes.
 const unsubscribe = bridge.onEvenHubEvent((event) => {
   // Audio frames first — they are by far the most frequent event.
   capture?.handleEvent(event);
@@ -461,6 +556,8 @@ const unsubscribe = bridge.onEvenHubEvent((event) => {
   switch (actionForEvent(event)) {
     case "prev":
     case "next": {
+      // Swipes page through translation + reply panes. Small screens means
+      // one pane at a time; swipe is the pager.
       const panes = paneCount(shownTranslation, shownSuggestions);
       if (!shownTranslation || panes <= 1) break;
       const delta = actionForEvent(event) === "next" ? 1 : -1;
@@ -485,15 +582,21 @@ const unsubscribe = bridge.onEvenHubEvent((event) => {
   }
 });
 
+// Belt and braces for browser dev — on-device exit comes via SDK events.
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", teardown);
 }
 
 // ─── Boot ────────────────────────────────────────────────────────────────────
 
+// Zero = success, anything else means the glasses refused to create our page
+// (rare, usually means a firmware mismatch — check the EvenHub SDK version).
 const created = await createPage(hudText({ kind: "status", label: "STARTING" }));
 console.log("Page created:", created === 0 ? "success" : `failed(${created})`);
 
+// ── boot sequence ──
+// Fast path: keys already saved on the phone → straight into listening.
+// Otherwise punt the user to Settings; onboarding overlay sits on top.
 if (DEV_MODE) {
   runDevFixtures({
     setResult: (translation, suggestions) => {
@@ -507,6 +610,7 @@ if (DEV_MODE) {
     ui,
   });
 } else {
+  // Promise.all not for speed, just because they're independent reads.
   let onboarded: boolean;
   [keys, keyterms, onboarded] = await Promise.all([
     keyStore.getKeys(),

@@ -16,7 +16,11 @@ export interface SessionsView {
   refresh: () => void;
 }
 
+/** Mount the sessions view. Owns the list <-> detail navigation internally —
+ * the caller only needs `refresh()` after data-affecting actions elsewhere. */
 export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsView {
+  // static scaffold: one clickable "new session" card, a status line, and
+  // the two swappable containers (list / transcript detail)
   root.innerHTML = `
     <div class="eh-card flush">
       <div class="eh-row clickable" data-action="new">
@@ -36,6 +40,8 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
 
   newBtn.addEventListener("click", () => {
     void (async () => {
+      // disable while in flight so we don't spin up two sessions on a
+      // double-tap (the API isn't idempotent)
       (newBtn as HTMLElement).style.pointerEvents = "none";
       try {
         await deps.onNewSession();
@@ -43,22 +49,26 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
         msg.textContent = "New session started.";
         refresh();
       } catch (err) {
+        // surface whatever the API said — the detail matters here
         msg.classList.add("err");
         msg.textContent = err instanceof Error ? err.message : "Could not start a new session";
       } finally {
-        (newBtn as HTMLElement).style.pointerEvents = "";
+        (newBtn as HTMLElement).style.pointerEvents = ""; // re-enable
       }
     })();
   });
 
+  /** Swap from transcript detail back to the thread list. */
   function showList(): void {
     detail.style.display = "none";
     list.style.display = "";
   }
 
+  /** Render the list of saved threads as Even Hub-style card rows. */
   function renderThreads(threads: ThreadSummary[]): void {
     list.innerHTML = "";
     if (threads.length === 0) {
+      // friendly empty state instead of a blank panel
       const empty = document.createElement("div");
       empty.className = "eh-empty";
       empty.textContent = "No sessions yet.";
@@ -72,6 +82,7 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
       const row = document.createElement("div");
       row.className = "eh-row clickable";
 
+      // the live session gets a mic icon so you can spot it fast
       const iconWrap = document.createElement("span");
       iconWrap.className = "eh-row-icon";
       iconWrap.innerHTML = icon(t.id === deps.getActiveThreadId() ? "microphone" : "list", 22);
@@ -80,9 +91,11 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
       main.className = "eh-row-main";
       const title = document.createElement("div");
       title.className = "eh-row-title";
+      // empty titles happen when a session was created but never got a turn
       title.textContent = t.title ?? "(empty session)";
       const meta = document.createElement("div");
       meta.className = "eh-row-sub";
+      // locale date is fine here — it's the user's own phone
       meta.textContent = `${t.locked_language ?? "?"} · ${new Date(t.created_at).toLocaleString()}`;
       main.append(title, meta);
 
@@ -93,7 +106,9 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
       del.title = "Delete session";
       del.innerHTML = icon("trash", 18);
       del.addEventListener("click", (e) => {
+        // stopPropagation or the row click (openDetail) fires too
         e.stopPropagation();
+        // native confirm is fine for an indie app — TODO: nicer sheet later
         if (!confirm("Delete this session and its transcript?")) return;
         void deps.api.deleteThread(t.id).then(refresh);
       });
@@ -108,10 +123,12 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
     }
   }
 
+  /** Fetch one thread and render its full transcript in the detail pane. */
   async function openDetail(id: string): Promise<void> {
     const t = await deps.api.getThread(id);
     detail.innerHTML = "";
 
+    // back-chevron header, same pattern as Even Hub detail screens
     const back = document.createElement("div");
     back.className = "eh-row-back";
     const backBtn = document.createElement("button");
@@ -126,7 +143,7 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
 
     const heading = document.createElement("div");
     heading.className = "eh-section-label";
-    heading.style.marginTop = "0";
+    heading.style.marginTop = "0"; // hug the back row
     heading.textContent = t.title ?? "(empty session)";
     detail.appendChild(heading);
 
@@ -137,6 +154,8 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
       detail.appendChild(empty);
     }
 
+    // one card per turn, mirroring the live view's turn card layout so the
+    // two screens feel like the same product
     for (const u of t.utterances) {
       const el = document.createElement("div");
       el.className = "eh-card";
@@ -152,7 +171,7 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
         const line = document.createElement("div");
         const mark = document.createElement("span");
         mark.className = "mark";
-        mark.textContent = "↩";
+        mark.textContent = "↩"; // reply marker, matches live view
         const text = document.createElement("span");
         text.textContent = `${s.native}${s.gloss ? ` — ${s.gloss}` : ""}`;
         line.append(mark, text);
@@ -161,10 +180,13 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
       el.append(orig, trans, sug);
       detail.appendChild(el);
     }
+    // flip to detail only after everything is rendered — avoids a flash of
+    // half-built DOM
     list.style.display = "none";
     detail.style.display = "";
   }
 
+  /** Reload the thread list from the API. Errors land in the msg line. */
   function refresh(): void {
     msg.classList.remove("err");
     msg.textContent = "";
@@ -177,6 +199,6 @@ export function mountSessions(root: HTMLElement, deps: SessionsDeps): SessionsVi
       });
   }
 
-  refresh();
+  refresh(); // initial load
   return { refresh };
 }
